@@ -1,0 +1,294 @@
+// Sistema de Gestión para Taller Mecánico
+// Schema de base de datos — SQLite + Prisma
+// Ver /taller-mecanico-arquitectura.md para el detalle de decisiones de diseño
+
+generator client {
+  provider = "prisma-client"
+  output   = "../../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ─────────────────────────────────────────────
+// CLIENTE
+// ─────────────────────────────────────────────
+model Cliente {
+  id            Int      @id @default(autoincrement())
+  nombre        String
+  apellido      String? // vacío si es empresa (usar razonSocial)
+  razonSocial   String? // para clientes tipo empresa
+  tipoCliente   TipoCliente @default(PERSONA)
+  dniCuit       String?  @unique
+  telefono      String?
+  email         String?
+  direccion     String?
+  ciudad        String?
+  provincia     String?
+  observaciones String?
+  activo        Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  vehiculos Vehiculo[]
+
+  @@index([dniCuit])
+  @@index([nombre, apellido])
+}
+
+enum TipoCliente {
+  PERSONA
+  EMPRESA
+}
+
+// ─────────────────────────────────────────────
+// VEHICULO
+// ─────────────────────────────────────────────
+model Vehiculo {
+  id             Int      @id @default(autoincrement())
+  clienteId      Int
+  cliente        Cliente  @relation(fields: [clienteId], references: [id])
+
+  // Identificación — codigoInterno siempre existe, patente es opcional
+  codigoInterno  String   @unique // ej: V-000001, autogenerado siempre
+  patente        String?  @unique
+  sinPatente     Boolean  @default(false) // refleja el checkbox del formulario
+  vin            String?
+
+  marca          String
+  modelo         String
+  anio           Int?
+  motor          String?
+  combustible    String?
+  color          String?
+  kilometraje    Int      @default(0)
+
+  activo         Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ordenes       Orden[]
+  presupuestos  Presupuesto[]
+  fotos         Foto[]
+  documentos    Documento[]
+  historialPatentes HistorialPatente[]
+
+  @@index([patente])
+  @@index([codigoInterno])
+  @@index([marca, modelo])
+}
+
+// Guarda patentes anteriores cuando un vehículo cambia de patente
+// (re-patentamiento, importados, o cuando pasa de "sin patente" a tener una)
+model HistorialPatente {
+  id          Int      @id @default(autoincrement())
+  vehiculoId  Int
+  vehiculo    Vehiculo @relation(fields: [vehiculoId], references: [id])
+  patente     String
+  desde       DateTime @default(now())
+  hasta       DateTime?
+}
+
+// ─────────────────────────────────────────────
+// ORDEN DE TRABAJO
+// ─────────────────────────────────────────────
+model Orden {
+  id                 Int         @id @default(autoincrement())
+  numero             String      @unique // OT-000001
+  vehiculoId         Int
+  vehiculo           Vehiculo    @relation(fields: [vehiculoId], references: [id])
+
+  fecha              DateTime    @default(now())
+  estado             EstadoOrden @default(PENDIENTE)
+
+  kmIngreso          Int?
+  kmSalida           Int?
+
+  problemaInformado  String?
+  diagnostico        String?
+  trabajoRealizado   String?
+  observaciones      String?
+
+  mecanicoAsignado   String?
+  horasTrabajadas    Float?
+
+  costoManoObra      Float       @default(0)
+  costoRepuestos     Float       @default(0)
+  costoTotal         Float       @default(0)
+
+  fechaEntrega       DateTime?
+  firmaCliente        String? // ruta relativa a imagen de firma, si aplica
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items        OrdenItemRepuesto[]
+  puntosChequeo PuntoChequeo[]
+  danos        DanoVehiculo[]
+  fotos        Foto[]
+  documentos   Documento[]
+  presupuesto  Presupuesto?        @relation("PresupuestoOrigen")
+
+  @@index([vehiculoId])
+  @@index([estado])
+  @@index([numero])
+}
+
+enum EstadoOrden {
+  PENDIENTE
+  EN_DIAGNOSTICO
+  ESPERANDO_APROBACION
+  ESPERANDO_REPUESTOS
+  EN_REPARACION
+  CONTROL_CALIDAD
+  LISTO_PARA_ENTREGAR
+  ENTREGADO
+  CANCELADO
+}
+
+// Líneas de repuestos — texto libre, sin catálogo separado (alcance v1)
+model OrdenItemRepuesto {
+  id             Int    @id @default(autoincrement())
+  ordenId        Int
+  orden          Orden  @relation(fields: [ordenId], references: [id])
+  descripcion    String
+  cantidad       Float  @default(1)
+  precioUnitario Float
+  subtotal       Float
+}
+
+// ─────────────────────────────────────────────
+// PRESUPUESTO
+// ─────────────────────────────────────────────
+model Presupuesto {
+  id             Int               @id @default(autoincrement())
+  numero         String            @unique // P-000001
+  vehiculoId     Int
+  vehiculo       Vehiculo          @relation(fields: [vehiculoId], references: [id])
+
+  fecha          DateTime          @default(now())
+  vigenciaHasta  DateTime?
+  estado         EstadoPresupuesto @default(PENDIENTE)
+
+  ordenGeneradaId Int?             @unique
+  ordenGenerada   Orden?           @relation("PresupuestoOrigen", fields: [ordenGeneradaId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  items PresupuestoItem[]
+
+  @@index([vehiculoId])
+  @@index([estado])
+}
+
+enum EstadoPresupuesto {
+  PENDIENTE
+  APROBADO
+  APROBADO_PARCIAL
+  RECHAZADO
+}
+
+model PresupuestoItem {
+  id             Int         @id @default(autoincrement())
+  presupuestoId  Int
+  presupuesto    Presupuesto @relation(fields: [presupuestoId], references: [id])
+  descripcion    String
+  cantidad       Float       @default(1)
+  precioUnitario Float
+  subtotal       Float
+  aprobado       Boolean     @default(false)
+}
+
+// ─────────────────────────────────────────────
+// FOTOS Y DOCUMENTOS (rutas relativas — ver decisión de diseño #1)
+// ─────────────────────────────────────────────
+model Foto {
+  id            Int      @id @default(autoincrement())
+  vehiculoId    Int
+  vehiculo      Vehiculo @relation(fields: [vehiculoId], references: [id])
+  ordenId       Int?
+  orden         Orden?   @relation(fields: [ordenId], references: [id])
+
+  rutaRelativa  String // ej: images/OT-000001/foto1.jpg
+  descripcion   String?
+  fecha         DateTime @default(now())
+  orden_visual  Int      @default(0) // orden de visualización dentro de la galería
+
+  @@index([vehiculoId])
+  @@index([ordenId])
+}
+
+model Documento {
+  id            Int      @id @default(autoincrement())
+  vehiculoId    Int
+  vehiculo      Vehiculo @relation(fields: [vehiculoId], references: [id])
+  ordenId       Int?
+  orden         Orden?   @relation(fields: [ordenId], references: [id])
+
+  rutaRelativa  String // ej: documents/OT-000001/factura.pdf
+  nombreArchivo String
+  tipo          String? // pdf, word, excel, imagen...
+  fecha         DateTime @default(now())
+
+  @@index([vehiculoId])
+  @@index([ordenId])
+}
+
+// ─────────────────────────────────────────────
+// CHECKLIST DE INGRESO (1 a 1 con Orden)
+// ─────────────────────────────────────────────
+model PuntoChequeo {
+  id       Int         @id @default(autoincrement())
+  ordenId  Int
+  orden    Orden       @relation(fields: [ordenId], references: [id])
+  item     String
+  detalle  String?
+  estado   EstadoPunto @default(SIN_MARCAR)
+}
+
+enum EstadoPunto {
+  SIN_MARCAR
+  OK
+  REPARAR
+  URGENTE
+}
+
+// ─────────────────────────────────────────────
+// REGISTRO GRAFICO DE DAÑOS
+// ─────────────────────────────────────────────
+model DanoVehiculo {
+  id         Int      @id @default(autoincrement())
+  ordenId    Int
+  orden      Orden    @relation(fields: [ordenId], references: [id])
+
+  x          Float // posición sobre la silueta del vehículo (0-100, %)
+  y          Float
+  tipo       TipoDano
+  comentario String?
+}
+
+enum TipoDano {
+  RAYON
+  GOLPE
+  ABOLLADURA
+  ROTURA
+}
+
+// ─────────────────────────────────────────────
+// CONFIGURACION (fila única)
+// ─────────────────────────────────────────────
+model Configuracion {
+  id                  Int    @id @default(1)
+  nombreTaller        String @default("Mi Taller")
+  logoPath            String?
+  direccion           String?
+  telefono            String?
+  email               String?
+  porcentajeImpuesto  Float  @default(0)
+  valorManoObraHora   Float  @default(0)
+  colorTema           String @default("default")
+}
